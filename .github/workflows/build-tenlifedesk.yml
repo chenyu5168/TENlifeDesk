@@ -49,6 +49,74 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           submodules: recursive
+          fetch-depth: 0
+
+      - name: Compute build version and patch version metadata
+        shell: python
+        env:
+          BASE_VERSION: ${{ env.VERSION }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          import os, re
+          from datetime import datetime, timezone, timedelta
+
+          tz_tw = timezone(timedelta(hours=8))
+          now_tw = datetime.now(tz_tw)
+          build_date = now_tw.strftime("%Y%m%d")
+          build_time_str = now_tw.strftime("%Y-%m-%d %H:%M (UTC+8)")
+          base_ver = os.environ["BASE_VERSION"].strip()
+          run_num = os.environ["RUN_NUMBER"].strip()
+
+          full_ver = f"{base_ver}-{build_date}-b{run_num}"
+          msi_ver = f"{base_ver}.{run_num}"
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+              ef.write(f"FULL_VERSION={full_ver}\n")
+              ef.write(f"MSI_VERSION={msi_ver}\n")
+              ef.write(f"BUILD_TIME_TW={build_time_str}\n")
+
+          # 1. Patch Cargo.toml
+          with open("Cargo.toml", "r", encoding="utf-8") as f:
+              cargo_toml = f.read()
+          cargo_toml, n_toml = re.subn(
+              r'^version\s*=\s*"[^"]+"',
+              f'version = "{full_ver}"',
+              cargo_toml,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          assert n_toml == 1, "Failed to patch Cargo.toml version"
+          with open("Cargo.toml", "w", encoding="utf-8") as f:
+              f.write(cargo_toml)
+
+          # 2. Patch Cargo.lock so `cargo build --locked` succeeds
+          with open("Cargo.lock", "r", encoding="utf-8") as f:
+              cargo_lock = f.read()
+          cargo_lock, n_lock = re.subn(
+              r'(name = "rustdesk"\r?\nversion = ")[^"]+(")',
+              rf'\g<1>{full_ver}\g<2>',
+              cargo_lock,
+              count=1,
+          )
+          assert n_lock == 1, "Failed to patch Cargo.lock rustdesk version"
+          with open("Cargo.lock", "w", encoding="utf-8") as f:
+              f.write(cargo_lock)
+
+          # 3. Patch flutter/pubspec.yaml build number for Runner.rc / FileVersion
+          with open("flutter/pubspec.yaml", "r", encoding="utf-8") as f:
+              pubspec = f.read()
+          pubspec, n_pub = re.subn(
+              r'^version:\s*[^\r\n]+',
+              f'version: {base_ver}+{run_num}',
+              pubspec,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          assert n_pub == 1, "Failed to patch flutter/pubspec.yaml version"
+          with open("flutter/pubspec.yaml", "w", encoding="utf-8") as f:
+              f.write(pubspec)
+
+          print(f"Version patched: FULL_VERSION={full_ver}, MSI_VERSION={msi_ver}")
 
       - name: Inject TENlifeDesk server config and app name
         shell: python
@@ -248,7 +316,7 @@ jobs:
           python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
           popd
           mkdir -p ./SignOutput
-          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/TENlifeDesk-${{ env.VERSION }}-x86_64.exe
+          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/TENlifeDesk-${{ env.FULL_VERSION }}-x86_64.exe
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
@@ -260,16 +328,43 @@ jobs:
           cp -r ./rustdesk ./rustdesk-msi
           mv ./rustdesk-msi/rustdesk.exe ./rustdesk-msi/TENlifeDesk.exe
           pushd ./res/msi
-          python preprocess.py --arp -d ../../rustdesk-msi --app-name TENlifeDesk
+          python preprocess.py --arp -d ../../rustdesk-msi --app-name TENlifeDesk -v "${{ env.MSI_VERSION }}" -m "TENlife"
           nuget restore msi.sln
           msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
           $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
-          mv $msi.FullName ../../SignOutput/TENlifeDesk-${{ env.VERSION }}-x86_64.msi
+          mv $msi.FullName ../../SignOutput/TENlifeDesk-${{ env.FULL_VERSION }}-x86_64.msi
+
+      - name: Generate release notes
+        shell: python
+        run: |
+          import os, subprocess
+          log = subprocess.check_output(
+              ["git", "log", "-n", "15", "--pretty=format:- %ad (`%h`) %s", "--date=short"],
+              text=True,
+              encoding="utf-8",
+          )
+          notes = f"""## TENlifeDesk v{os.environ['FULL_VERSION']} (Windows x64)
+
+- **軟體內「關於」版本**：`{os.environ['FULL_VERSION']}`
+- **Windows 控制台版本**：`{os.environ['MSI_VERSION']}`
+- **建置時間**：{os.environ['BUILD_TIME_TW']}
+- **Commit**：`{os.environ['GITHUB_SHA'][:7]}`
+
+### 內建預設設定
+- 伺服器：`tenlifeai.synology.me`（含 Public Key）
+- 無人值守固定密碼：已內建（加鹽雜湊）
+- 顯示與效能：`H264` / `速度最優化` / `適應窗口` / `靜音` / `黑暗主題`
+
+### 修改紀錄（Changelog）
+{log}
+"""
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write(notes)
 
       - name: Upload TENlifeDesk Windows x64 artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: TENlifeDesk-${{ env.VERSION }}-windows-x64
+          name: TENlifeDesk-${{ env.FULL_VERSION }}-windows-x64
           path: |
             ./SignOutput/TENlifeDesk-*.exe
             ./SignOutput/TENlifeDesk-*.msi
@@ -277,8 +372,9 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
-          tag_name: v${{ env.VERSION }}-tenlife
-          name: TENlifeDesk v${{ env.VERSION }}
+          tag_name: v${{ env.FULL_VERSION }}
+          name: TENlifeDesk v${{ env.FULL_VERSION }}
+          body_path: release_notes.md
           files: |
             ./SignOutput/TENlifeDesk-*.exe
             ./SignOutput/TENlifeDesk-*.msi
