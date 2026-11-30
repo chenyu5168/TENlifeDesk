@@ -343,23 +343,25 @@ jobs:
               text=True,
               encoding="utf-8",
           )
-          notes = f"""## TENlifeDesk v{os.environ['FULL_VERSION']} (Windows x64)
-
-- **軟體內「關於」版本**：`{os.environ['FULL_VERSION']}`
-- **Windows 控制台版本**：`{os.environ['MSI_VERSION']}`
-- **建置時間**：{os.environ['BUILD_TIME_TW']}
-- **Commit**：`{os.environ['GITHUB_SHA'][:7]}`
-
-### 內建預設設定
-- 伺服器：`tenlifeai.synology.me`（含 Public Key）
-- 無人值守固定密碼：已內建（加鹽雜湊）
-- 顯示與效能：`H264` / `速度最優化` / `適應窗口` / `靜音` / `黑暗主題`
-
-### 修改紀錄（Changelog）
-{log}
-"""
+          lines = [
+              f"## TENlifeDesk v{os.environ['FULL_VERSION']} (Windows x64)",
+              "",
+              f"- **軟體內「關於」版本**：`{os.environ['FULL_VERSION']}`",
+              f"- **Windows 控制台版本**：`{os.environ['MSI_VERSION']}`",
+              f"- **建置時間**：{os.environ['BUILD_TIME_TW']}",
+              f"- **Commit**：`{os.environ['GITHUB_SHA'][:7]}`",
+              "",
+              "### 內建預設設定",
+              "- 伺服器：`tenlifeai.synology.me`（含 Public Key）",
+              "- 無人值守固定密碼：已內建（加鹽雜湊）",
+              "- 顯示與效能：`H264` / `速度最優化` / `適應窗口` / `靜音` / `黑暗主題`",
+              "",
+              "### 修改紀錄（Changelog）",
+              log,
+              "",
+          ]
           with open("release_notes.md", "w", encoding="utf-8") as f:
-              f.write(notes)
+              f.write("\n".join(lines))
 
       - name: Upload TENlifeDesk Windows x64 artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
